@@ -34,13 +34,13 @@ so it works with whichever account and host `gh` is signed in to.
 Install it as a command with [pipx](https://pipx.pypa.io/):
 
 ```sh
-pipx install git+https://github.com/<you>/depdeck.git
+pipx install git+https://github.com/joelcma/depdeck.git
 ```
 
 Or install it from a clone:
 
 ```sh
-git clone https://github.com/<you>/depdeck.git
+git clone https://github.com/joelcma/depdeck.git
 pipx install ./depdeck
 ```
 
@@ -60,24 +60,24 @@ for a monochrome display.
 
 ### Keys
 
-| Key | Action |
-| --- | --- |
-| Tab | Focus the details pane, or return to PR selection |
-| Up/Down or j/k, in the PR list | Select a PR |
-| Up/Down or j/k, while focused | Scroll the details pane |
-| Left/Right, h/l, [ / ], or Page Up/Down | Scroll the details without switching focus |
-| g / G or Home/End | Jump to the top or bottom of the details |
-| c | Jump to the PR's changes |
-| v | Toggle PR list and details on narrow terminals |
-| 1–9, `,` / `.` | Switch repository (tabs view) |
-| r | Refresh now, including the selected PR's changes |
-| i | Toggle ignore for the selected PR |
-| o | Check out the selected PR's branch |
-| u | Update the selected PR's branch from its base |
-| m | Approve if needed, then merge the selected PR |
-| x | Close the selected PR without merging |
-| d | Delete the branch of the last PR merged in this session |
-| q | Quit |
+| Key                                     | Action                                                  |
+| --------------------------------------- | ------------------------------------------------------- |
+| Tab                                     | Focus the details pane, or return to PR selection       |
+| Up/Down or j/k, in the PR list          | Select a PR                                             |
+| Up/Down or j/k, while focused           | Scroll the details pane                                 |
+| Left/Right, h/l, [ / ], or Page Up/Down | Scroll the details without switching focus              |
+| g / G or Home/End                       | Jump to the top or bottom of the details                |
+| c                                       | Jump to the PR's changes                                |
+| v                                       | Toggle PR list and details on narrow terminals          |
+| 1–9, `,` / `.`                          | Switch repository (tabs view)                           |
+| r                                       | Refresh now, including the selected PR's changes        |
+| i                                       | Toggle ignore for the selected PR                       |
+| o                                       | Check out the selected PR's branch                      |
+| u                                       | Update the selected PR's branch from its base           |
+| m                                       | Approve if needed, then merge the selected PR           |
+| x                                       | Close the selected PR without merging                   |
+| d                                       | Delete the branch of the last PR merged in this session |
+| q                                       | Quit                                                    |
 
 The details pane appears beside the list in terminals at least 81 columns
 wide; on narrower terminals, use `v` to switch between them. You can navigate
@@ -96,16 +96,16 @@ repositories:
   - ./frontend
   - ../backend
   - /absolute/path/to/another-repo
-view: grouped  # grouped (default) or tabs
+view: grouped # grouped (default) or tabs
 usernames: [dependabot, "renovate[bot]"]
-merge_method: squash  # merge, squash, or rebase
+merge_method: squash # merge, squash, or rebase
 ```
 
-| Key | Meaning |
-| --- | --- |
-| `repositories` | Required. Local folders, each a Git repository known to `gh`. Relative paths are resolved against the config file's folder. |
-| `view` | `grouped` lists PRs under a header per repository. `tabs` shows one repository at a time. |
-| `usernames` | Case-insensitive GitHub logins whose PRs to show, users or bots. Bot logins match with or without the `[bot]` suffix. Defaults to Dependabot only. |
+| Key            | Meaning                                                                                                                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repositories` | Required. Local folders, each a Git repository known to `gh`. Relative paths are resolved against the config file's folder.                                                                                                         |
+| `view`         | `grouped` lists PRs under a header per repository. `tabs` shows one repository at a time.                                                                                                                                           |
+| `usernames`    | Case-insensitive GitHub logins whose PRs to show, users or bots. Bot logins match with or without the `[bot]` suffix. Defaults to Dependabot only.                                                                                  |
 | `merge_method` | Skips the merge method picker (merging still asks for confirmation). If the method is disabled in a repository, DepDeck says so rather than choosing another. Defaults to asking each time, from the methods the repository allows. |
 
 Configured folders are resolved independently of `GH_REPO`. If refreshing one
@@ -154,10 +154,10 @@ head and base commits still match; `r` always fetches a fresh diff.
 
 ## Local files
 
-| File | Contents |
-| --- | --- |
-| `$XDG_CACHE_HOME/depdeck/cache.sqlite3` (default `~/.cache/depdeck/`) | Cached snapshots, PR descriptions and diffs |
-| `$XDG_STATE_HOME/depdeck/ignored.json` (default `~/.local/state/depdeck/`) | Ignored PRs |
+| File                                                                       | Contents                                    |
+| -------------------------------------------------------------------------- | ------------------------------------------- |
+| `$XDG_CACHE_HOME/depdeck/cache.sqlite3` (default `~/.cache/depdeck/`)      | Cached snapshots, PR descriptions and diffs |
+| `$XDG_STATE_HOME/depdeck/ignored.json` (default `~/.local/state/depdeck/`) | Ignored PRs                                 |
 
 The cache may contain private PR descriptions and diffs. Entries are kept apart
 by GitHub host, repository, author filter and a fingerprint of the active
@@ -167,16 +167,16 @@ DepDeck is closed.
 
 ## Development
 
-| Module | Contents |
-| --- | --- |
-| [`cli.py`](depdeck/cli.py) | The `depdeck` command: arguments and startup |
-| [`dashboard.py`](depdeck/dashboard.py) | The interactive dashboard: state, keys, prompts and layout |
-| [`terminal.py`](depdeck/terminal.py) | Colors, text width and drawing helpers |
-| [`github.py`](depdeck/github.py) | Reading and changing pull requests |
-| [`description.py`](depdeck/description.py) | PR description HTML to plain text |
-| [`config.py`](depdeck/config.py) | The YAML config, and finding the repository behind a folder |
-| [`storage.py`](depdeck/storage.py) | The cache and the ignore list |
-| [`commands.py`](depdeck/commands.py) | Running `gh` and `git` |
+| Module                                     | Contents                                                    |
+| ------------------------------------------ | ----------------------------------------------------------- |
+| [`cli.py`](depdeck/cli.py)                 | The `depdeck` command: arguments and startup                |
+| [`dashboard.py`](depdeck/dashboard.py)     | The interactive dashboard: state, keys, prompts and layout  |
+| [`terminal.py`](depdeck/terminal.py)       | Colors, text width and drawing helpers                      |
+| [`github.py`](depdeck/github.py)           | Reading and changing pull requests                          |
+| [`description.py`](depdeck/description.py) | PR description HTML to plain text                           |
+| [`config.py`](depdeck/config.py)           | The YAML config, and finding the repository behind a folder |
+| [`storage.py`](depdeck/storage.py)         | The cache and the ignore list                               |
+| [`commands.py`](depdeck/commands.py)       | Running `gh` and `git`                                      |
 
 The tests use `unittest` and fake the `gh` CLI, so they need no network or
 GitHub account. They do need Git and PyYAML.
