@@ -14,7 +14,7 @@ import unittest
 FAKE_GITHUB = r"""
 import json
 import os
-import depdeck
+import depdeck.cli
 
 sha = "before"
 merged = False
@@ -31,17 +31,17 @@ def worktree_changes(self, pr=None):
 
 def checkout(self, pr, root, changes):
     if pr["number"] != 7 or root != "/fake/worktree" or changes != local_changes:
-        raise depdeck.GhError("Unexpected checkout")
+        raise depdeck.commands.GhError("Unexpected checkout")
 
-depdeck.Repository.worktree_changes = worktree_changes
-depdeck.Repository.checkout = checkout
+depdeck.github.Repository.worktree_changes = worktree_changes
+depdeck.github.Repository.checkout = checkout
 
 def run_gh(*args):
     global sha, merged, deleted, approved, closed, stale_close_refresh
     if args[:2] == ("auth", "token"):
         return "test-token"
     if os.environ.get("DEPDECK_TEST_OFFLINE"):
-        raise depdeck.GhError("Network unavailable")
+        raise depdeck.commands.GhError("Network unavailable")
     if args[:2] == ("repo", "view"):
         return json.dumps({"nameWithOwner": "owner/repo", "url": "https://github.com/owner/repo"})
     if "graphql" in args:
@@ -102,12 +102,12 @@ def run_gh(*args):
         return "{}"
     if any("/pulls/7/reviews" in arg for arg in args):
         if "event=APPROVE" not in args or "commit_id=" + sha not in args:
-            raise depdeck.GhError("Incorrect approval request")
+            raise depdeck.commands.GhError("Incorrect approval request")
         approved = True
         return '{"state": "APPROVED"}'
     if any("/pulls/7/merge" in arg for arg in args):
         if not approved:
-            raise depdeck.GhError("PR was not approved")
+            raise depdeck.commands.GhError("PR was not approved")
         merged = True
         return '{"merged": true}'
     if "--method" in args and "DELETE" in args:
@@ -115,16 +115,16 @@ def run_gh(*args):
         return ""
     if any("/git/ref/heads/" in arg for arg in args):
         return json.dumps({"object": {"sha": sha}})
-    raise depdeck.GhError("Unexpected gh request: " + repr(args))
+    raise depdeck.commands.GhError("Unexpected gh request: " + repr(args))
 
-depdeck.run_gh = run_gh
-raise SystemExit(depdeck.main())
+depdeck.commands.run_gh = run_gh
+raise SystemExit(depdeck.cli.main())
 """
 
 MULTI_FAKE = r"""
 import json
 import os
-import depdeck
+import depdeck.cli
 
 closed = set()
 
@@ -162,22 +162,22 @@ def run_gh(*args, cwd=None):
         return json.dumps([page] if "--slurp" in args else page)
     if any(arg.endswith("/pulls/7/merge") for arg in args):
         if repo != "second" or "merge_method=squash" not in args:
-            raise depdeck.GhError("Wrong merge target or method")
+            raise depdeck.commands.GhError("Wrong merge target or method")
         closed.add(repo)
         return '{"merged": true}'
     if any(arg.endswith("/pulls/7") for arg in args):
         if "PATCH" in args:
             if repo != "second":
-                raise depdeck.GhError("Closed the wrong repository")
+                raise depdeck.commands.GhError("Closed the wrong repository")
             closed.add(repo)
             return '{"state": "closed", "merged_at": null}'
         if "Accept: application/vnd.github.v3.diff" in args:
             return "diff --git a/example b/example\n+change"
         return '{"state": "open", "head": {"sha": "sha"}, "base": {"sha": "base"}}'
-    raise depdeck.GhError("Unexpected gh request: " + repr(args))
+    raise depdeck.commands.GhError("Unexpected gh request: " + repr(args))
 
-depdeck.run_gh = run_gh
-raise SystemExit(depdeck.main())
+depdeck.commands.run_gh = run_gh
+raise SystemExit(depdeck.cli.main())
 """
 
 

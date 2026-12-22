@@ -1,4 +1,6 @@
 import concurrent.futures
+import curses
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -7,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import depdeck
+import depdeck.cli
 
 
 def pull(number=1, sha="before", author="dependabot", author_type="Bot"):
@@ -68,7 +70,7 @@ class CacheTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "cache" / "data.sqlite3"
-        self.cache = depdeck.Cache(self.path)
+        self.cache = depdeck.storage.Cache(self.path)
         self.repo = Mock()
         self.repo.host = "github.com"
         self.repo.name = "owner/repo"
@@ -79,8 +81,8 @@ class CacheTests(unittest.TestCase):
         self.screen.getmaxyx.return_value = (24, 120)
 
     def dashboard(self):
-        return depdeck.Dashboard(self.screen, self.repo, ImmediateExecutor(),
-                                 cache=self.cache, scopes=["account-repo"])
+        return depdeck.dashboard.Dashboard(self.screen, self.repo, ImmediateExecutor(),
+                                           cache=self.cache, scopes=["account-repo"])
 
     def populate(self):
         app = self.dashboard()
@@ -93,30 +95,30 @@ class CacheTests(unittest.TestCase):
         return app
 
     def test_scopes_isolate_credentials_hosts_repositories_and_authors(self):
-        repo = depdeck.Repository("owner/repo", "github.com")
-        with patch.object(depdeck.Repository, "gh", return_value="secret-token") as gh:
-            scope = depdeck.cache_scope(repo)
+        repo = depdeck.github.Repository("owner/repo", "github.com")
+        with patch.object(depdeck.github.Repository, "gh", return_value="secret-token") as gh:
+            scope = depdeck.storage.cache_scope(repo)
             self.cache.put(scope, "snapshot", "", ["private content"])
             self.assertNotIn(b"secret-token", self.path.read_bytes())
-            self.assertNotEqual(scope, depdeck.cache_scope(depdeck.replace(repo, name="owner/other")))
-            self.assertNotEqual(scope, depdeck.cache_scope(depdeck.replace(repo, host="other.example")))
-            self.assertNotEqual(scope, depdeck.cache_scope(depdeck.replace(repo, usernames=("renovate",))))
+            self.assertNotEqual(scope, depdeck.storage.cache_scope(dataclasses.replace(repo, name="owner/other")))
+            self.assertNotEqual(scope, depdeck.storage.cache_scope(dataclasses.replace(repo, host="other.example")))
+            self.assertNotEqual(scope, depdeck.storage.cache_scope(dataclasses.replace(repo, usernames=("renovate",))))
             gh.return_value = "other-token"
-            self.assertIsNone(self.cache.get(depdeck.cache_scope(repo), "snapshot"))
+            self.assertIsNone(self.cache.get(depdeck.storage.cache_scope(repo), "snapshot"))
 
     def test_retains_data_for_an_hour_and_expires_after_a_week(self):
-        with patch("depdeck.time.time", return_value=1000):
-            cache = depdeck.Cache(self.path)
+        with patch("time.time", return_value=1000):
+            cache = depdeck.storage.Cache(self.path)
             cache.put("scope", "snapshot", "", ["data"])
-        with patch("depdeck.time.time", return_value=1000 + 3601):
-            self.assertEqual(depdeck.Cache(self.path).get("scope", "snapshot")[1], ["data"])
-        with patch("depdeck.time.time", return_value=1001 + depdeck.CACHE_RETENTION_SECONDS):
-            self.assertIsNone(depdeck.Cache(self.path).get("scope", "snapshot"))
+        with patch("time.time", return_value=1000 + 3601):
+            self.assertEqual(depdeck.storage.Cache(self.path).get("scope", "snapshot")[1], ["data"])
+        with patch("time.time", return_value=1001 + depdeck.storage.CACHE_RETENTION_SECONDS):
+            self.assertIsNone(depdeck.storage.Cache(self.path).get("scope", "snapshot"))
 
     def test_restart_shows_cached_data_and_keeps_it_on_refresh_failure(self):
         self.populate()
-        self.repo.refresh.side_effect = depdeck.GhError("Network unavailable")
-        self.repo.details.side_effect = depdeck.GhError("No details")
+        self.repo.refresh.side_effect = depdeck.commands.GhError("Network unavailable")
+        self.repo.details.side_effect = depdeck.commands.GhError("No details")
         self.repo.diff.reset_mock()
         app = self.dashboard()
         app.load_cached()
@@ -178,14 +180,14 @@ class CacheTests(unittest.TestCase):
         second.name, second.host, second.path = "owner/second", "github.com", "/second"
         first.refresh.return_value = ([dict(pull(), title="First")], [], ["merge"], [])
         second.refresh.return_value = ([dict(pull(), title="Second")], [], ["merge"], [])
-        multi = depdeck.MultiRepository([first, second], "grouped")
-        app = depdeck.Dashboard(self.screen, multi, ImmediateExecutor(),
-                                cache=self.cache, scopes=["first", "second"])
+        multi = depdeck.github.MultiRepository([first, second], "grouped")
+        app = depdeck.dashboard.Dashboard(self.screen, multi, ImmediateExecutor(),
+                                          cache=self.cache, scopes=["first", "second"])
         app.refresh()
         app.process_result()
-        second.refresh.side_effect = depdeck.GhError("Second unavailable")
-        restarted = depdeck.Dashboard(self.screen, multi, ImmediateExecutor(),
-                                      cache=self.cache, scopes=["first", "second"])
+        second.refresh.side_effect = depdeck.commands.GhError("Second unavailable")
+        restarted = depdeck.dashboard.Dashboard(self.screen, multi, ImmediateExecutor(),
+                                                cache=self.cache, scopes=["first", "second"])
         restarted.load_cached()
         restarted.refresh()
         restarted.process_result()
@@ -207,7 +209,7 @@ class CacheTests(unittest.TestCase):
         original_time = self.cache.get("account-repo", "snapshot")[0]
         app.select_action(ord("x"))
         app.handle_prompt(ord("y"))
-        self.repo.refresh.side_effect = depdeck.GhError("Network unavailable")
+        self.repo.refresh.side_effect = depdeck.commands.GhError("Network unavailable")
         app.process_result()
         app.process_result()
         restarted = self.dashboard()
@@ -235,32 +237,32 @@ class CacheTests(unittest.TestCase):
         root = Path(self.temp.name) / "repo"
         root.mkdir()
         subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
-        repo = depdeck.Repository("owner/repo", "github.com", str(root))
-        with patch.object(depdeck.Repository, "current", return_value=repo) as current:
-            resolved, warnings = depdeck.resolve_repository(str(root), self.cache, True)
+        repo = depdeck.github.Repository("owner/repo", "github.com", str(root))
+        with patch.object(depdeck.github.Repository, "current", return_value=repo) as current:
+            resolved, warnings = depdeck.config.resolve_repository(str(root), self.cache, True)
             self.assertEqual(resolved, repo)
             self.assertEqual(warnings, [])
-            current.side_effect = depdeck.GhError("Network unavailable")
-            resolved, warnings = depdeck.resolve_repository(str(root), self.cache, True)
+            current.side_effect = depdeck.commands.GhError("Network unavailable")
+            resolved, warnings = depdeck.config.resolve_repository(str(root), self.cache, True)
             self.assertEqual(resolved, repo)
             self.assertEqual(warnings, [])
             self.assertEqual(current.call_count, 1)
             subprocess.run(["git", "-C", str(root), "config", "user.name", "Test User"],
                            check=True, capture_output=True)
-            resolved, warnings = depdeck.resolve_repository(str(root), self.cache, True)
+            resolved, warnings = depdeck.config.resolve_repository(str(root), self.cache, True)
             self.assertEqual(resolved, repo)
             self.assertEqual(current.call_count, 1)
             subprocess.run(["git", "-C", str(root), "remote", "add",
                             "origin", "https://github.com/owner/other.git"],
                            check=True, capture_output=True)
-            with self.assertRaisesRegex(depdeck.GhError, "Network unavailable"):
-                depdeck.resolve_repository(str(root), self.cache, True)
+            with self.assertRaisesRegex(depdeck.commands.GhError, "Network unavailable"):
+                depdeck.config.resolve_repository(str(root), self.cache, True)
 
     def test_live_validation_failure_prevents_update_close_and_checkout(self):
         app = self.dashboard()
         app.refresh()
         app.process_result()
-        self.repo.verify_open.side_effect = depdeck.GhError("PR head changed")
+        self.repo.verify_open.side_effect = depdeck.commands.GhError("PR head changed")
         for key in ("u", "x", "o"):
             with self.subTest(key=key):
                 app.select_action(ord(key))
@@ -275,7 +277,7 @@ class CacheTests(unittest.TestCase):
     def test_cache_error_is_visible(self):
         app = self.dashboard()
         app.cache = Mock()
-        app.cache.get.side_effect = depdeck.GhError("Cache unreadable")
+        app.cache.get.side_effect = depdeck.commands.GhError("Cache unreadable")
         app.load_cached()
         app.draw()
         rendered = [call.args[2] for call in self.screen.addnstr.call_args_list]
@@ -303,20 +305,20 @@ class IgnoredPullsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "state" / "ignored.json"
             key = ("github.com", "owner/repo", 7)
-            store = depdeck.IgnoredPulls(path)
+            store = depdeck.storage.IgnoredPulls(path)
             self.assertTrue(store.toggle(key))
-            store = depdeck.IgnoredPulls(path)
+            store = depdeck.storage.IgnoredPulls(path)
             self.assertIn(key, store.keys)
             self.assertFalse(store.toggle(key))
-            self.assertNotIn(key, depdeck.IgnoredPulls(path).keys)
+            self.assertNotIn(key, depdeck.storage.IgnoredPulls(path).keys)
 
     def test_invalid_file_is_reported(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "ignored.json"
             for content in ("{", '[["github.com", "owner/repo", true]]'):
                 path.write_text(content)
-                with self.subTest(content=content), self.assertRaises(depdeck.GhError):
-                    depdeck.IgnoredPulls(path)
+                with self.subTest(content=content), self.assertRaises(depdeck.commands.GhError):
+                    depdeck.storage.IgnoredPulls(path)
 
 
 class ConfigTests(unittest.TestCase):
@@ -328,7 +330,7 @@ class ConfigTests(unittest.TestCase):
                                               "XDG_STATE_HOME": str(self.root / "state")})
         environment.start()
         self.addCleanup(environment.stop)
-        scope = patch("depdeck.cache_scope", return_value="test-scope")
+        scope = patch("depdeck.cli.cache_scope", return_value="test-scope")
         scope.start()
         self.addCleanup(scope.stop)
         (self.root / "one repo").mkdir()
@@ -337,7 +339,7 @@ class ConfigTests(unittest.TestCase):
     def test_loads_relative_and_absolute_paths_from_config_directory(self):
         config = self.root / "custom.yml"
         config.write_text(f"repositories:\n  - 'one repo'\n  - '{self.root / 'two'}'\nview: tabs\n")
-        paths, view, usernames, merge_method = depdeck.load_config(config)
+        paths, view, usernames, merge_method = depdeck.config.load_config(config)
         self.assertEqual(paths, [str((self.root / "one repo").resolve()),
                                  str((self.root / "two").resolve())])
         self.assertEqual(view, "tabs")
@@ -350,7 +352,7 @@ class ConfigTests(unittest.TestCase):
             "repositories: [two]\nusernames: [dependabot, ' renovate[bot] ']\n"
             "merge_method: squash\n"
         )
-        _, _, usernames, merge_method = depdeck.load_config(config)
+        _, _, usernames, merge_method = depdeck.config.load_config(config)
         self.assertEqual(usernames, ("dependabot", "renovate[bot]"))
         self.assertEqual(merge_method, "squash")
 
@@ -367,59 +369,59 @@ class ConfigTests(unittest.TestCase):
                         "repositories: [two]\nmerge_method: [merge]"):
             with self.subTest(content=content):
                 config.write_text(content)
-                with self.assertRaises(depdeck.GhError):
-                    depdeck.load_config(config)
+                with self.assertRaises(depdeck.commands.GhError):
+                    depdeck.config.load_config(config)
 
     def test_default_and_explicit_config_selection(self):
         default = self.root / ".depdeck.yml"
         explicit = self.root / "other.yml"
         default.write_text("repositories: [two]\n")
         explicit.write_text("repositories: ['one repo']\nview: tabs\n")
-        repo = depdeck.Repository("owner/repo", "github.com")
-        with patch("depdeck.Path.cwd", return_value=self.root), \
-                patch("depdeck.Repository.current", return_value=repo) as current, \
-                patch("depdeck.curses.wrapper"), \
+        repo = depdeck.github.Repository("owner/repo", "github.com")
+        with patch("pathlib.Path.cwd", return_value=self.root), \
+                patch("depdeck.github.Repository.current", return_value=repo) as current, \
+                patch("curses.wrapper"), \
                 patch("sys.stdin.isatty", return_value=True), \
                 patch("sys.stdout.isatty", return_value=True):
             with patch("sys.argv", ["depdeck"]):
-                self.assertEqual(depdeck.main(), 0)
+                self.assertEqual(depdeck.cli.main(), 0)
             current.assert_called_once_with(str((self.root / "two").resolve()))
             current.reset_mock()
             with patch("sys.argv", ["depdeck", "--config", str(explicit)]):
-                self.assertEqual(depdeck.main(), 0)
+                self.assertEqual(depdeck.cli.main(), 0)
             current.assert_called_once_with(str((self.root / "one repo").resolve()))
 
     def test_no_config_keeps_current_repository_behavior(self):
-        repo = depdeck.Repository("owner/repo", "github.com")
-        with patch("depdeck.Path.cwd", return_value=self.root), \
-                patch("depdeck.Repository.current", return_value=repo) as current, \
-                patch("depdeck.curses.wrapper"), \
+        repo = depdeck.github.Repository("owner/repo", "github.com")
+        with patch("pathlib.Path.cwd", return_value=self.root), \
+                patch("depdeck.github.Repository.current", return_value=repo) as current, \
+                patch("curses.wrapper"), \
                 patch("sys.stdin.isatty", return_value=True), \
                 patch("sys.stdout.isatty", return_value=True), \
                 patch("sys.argv", ["depdeck"]):
-            self.assertEqual(depdeck.main(), 0)
+            self.assertEqual(depdeck.cli.main(), 0)
         current.assert_called_once_with()
 
     def test_settings_are_applied_to_configured_repositories(self):
         config = self.root / "custom.yml"
         config.write_text("repositories: [two]\nusernames: [renovate]\nmerge_method: rebase\n")
-        repo = depdeck.Repository("owner/repo", "github.com")
-        with patch("depdeck.Repository.current", return_value=repo), \
-                patch("depdeck.Dashboard") as dashboard, \
-                patch("depdeck.curses.wrapper", side_effect=lambda callback: callback(Mock())), \
+        repo = depdeck.github.Repository("owner/repo", "github.com")
+        with patch("depdeck.github.Repository.current", return_value=repo), \
+                patch("depdeck.cli.Dashboard") as dashboard, \
+                patch("curses.wrapper", side_effect=lambda callback: callback(Mock())), \
                 patch("sys.stdin.isatty", return_value=True), \
                 patch("sys.stdout.isatty", return_value=True), \
                 patch("sys.argv", ["depdeck", "--config", str(config)]):
-            self.assertEqual(depdeck.main(), 0)
+            self.assertEqual(depdeck.cli.main(), 0)
         configured = dashboard.call_args.args[1]
         self.assertEqual(configured.repositories[0].usernames, ("renovate",))
         self.assertEqual(configured.merge_method, "rebase")
 
     @patch.dict(os.environ, {"GH_REPO": "wrong/repo"})
-    @patch("depdeck.subprocess.run")
+    @patch("subprocess.run")
     def test_configured_repository_does_not_inherit_gh_repo_override(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, stdout="{}", stderr="")
-        depdeck.run_gh("repo", "view", cwd="/configured/repo")
+        depdeck.commands.run_gh("repo", "view", cwd="/configured/repo")
         self.assertEqual(run.call_args.kwargs["cwd"], "/configured/repo")
         self.assertNotIn("GH_REPO", run.call_args.kwargs["env"])
 
@@ -445,7 +447,7 @@ class CheckoutTests(unittest.TestCase):
                  "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                  "commit", "-qm", "base")
         self.git("branch", "pr-branch")
-        self.repo = depdeck.Repository("owner/repo", "github.com")
+        self.repo = depdeck.github.Repository("owner/repo", "github.com")
 
     def git(self, *args):
         return subprocess.run(
@@ -457,7 +459,7 @@ class CheckoutTests(unittest.TestCase):
         self.git("switch", "pr-branch")
         return ""
 
-    @patch("depdeck.run_gh")
+    @patch("depdeck.commands.run_gh")
     def test_clean_worktree_checks_out_without_stash(self, gh):
         gh.side_effect = self.switch_pr
         root, changes = self.repo.worktree_changes()
@@ -466,7 +468,7 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual(self.git("branch", "--show-current").strip(), "pr-branch")
         self.assertEqual(self.git("stash", "list"), "")
 
-    @patch("depdeck.run_gh")
+    @patch("depdeck.commands.run_gh")
     def test_preview_and_stash_staged_unstaged_and_untracked_changes(self, gh):
         Path("tracked.txt").write_text("staged\n")
         self.git("add", "tracked.txt")
@@ -484,27 +486,27 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual(self.git("show", "stash@{0}^2:tracked.txt"), "staged\n")
         self.assertEqual(self.git("show", "stash@{0}^3:new.txt"), "untracked content\n")
 
-    @patch("depdeck.run_gh")
+    @patch("depdeck.commands.run_gh")
     def test_changed_preview_aborts_before_stashing_or_checkout(self, gh):
         Path("new.txt").write_text("first\n")
         root, changes = self.repo.worktree_changes()
         Path("new.txt").write_text("changed\n")
-        with self.assertRaisesRegex(depdeck.GhError, "Local changes changed"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "Local changes changed"):
             self.repo.checkout(pull(), root, changes)
         gh.assert_not_called()
         self.assertEqual(Path("new.txt").read_text(), "changed\n")
         self.assertEqual(self.git("stash", "list"), "")
 
-    @patch("depdeck.run_gh")
+    @patch("depdeck.commands.run_gh")
     def test_new_changes_after_clean_check_abort_checkout(self, gh):
         root, changes = self.repo.worktree_changes()
         Path("new.txt").write_text("new work\n")
-        with self.assertRaisesRegex(depdeck.GhError, "Local changes changed"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "Local changes changed"):
             self.repo.checkout(pull(), root, changes)
         gh.assert_not_called()
         self.assertEqual(Path("new.txt").read_text(), "new work\n")
 
-    @patch("depdeck.run_gh")
+    @patch("depdeck.commands.run_gh")
     def test_untracked_filename_starting_with_dash_is_stashed(self, gh):
         Path("--draft file.txt").write_text("draft content\n")
         gh.side_effect = self.switch_pr
@@ -513,11 +515,11 @@ class CheckoutTests(unittest.TestCase):
         self.repo.checkout(pull(), root, changes)
         self.assertEqual(self.git("show", "stash@{0}^3:--draft file.txt"), "draft content\n")
 
-    @patch("depdeck.run_gh", side_effect=depdeck.GhError("checkout failed"))
+    @patch("depdeck.commands.run_gh", side_effect=depdeck.commands.GhError("checkout failed"))
     def test_checkout_failure_reports_that_changes_were_stashed(self, gh):
         Path("new.txt").write_text("keep me\n")
         root, changes = self.repo.worktree_changes()
-        with self.assertRaisesRegex(depdeck.GhError, "Changes were stashed, but checkout failed"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "Changes were stashed, but checkout failed"):
             self.repo.checkout(pull(), root, changes)
         self.assertEqual(self.git("show", "stash@{0}^3:new.txt"), "keep me\n")
 
@@ -529,9 +531,9 @@ class CheckoutTests(unittest.TestCase):
         self.assertTrue(os.path.samefile(root, self.temp.name))
         self.assertIn("+outside change", changes)
 
-    @patch("depdeck.run_gh", return_value="")
+    @patch("depdeck.commands.run_gh", return_value="")
     def test_configured_checkout_uses_its_own_worktree(self, gh):
-        self.repo = depdeck.Repository("owner/repo", "github.com", self.temp.name)
+        self.repo = depdeck.github.Repository("owner/repo", "github.com", self.temp.name)
         with tempfile.TemporaryDirectory() as elsewhere:
             os.chdir(elsewhere)
             try:
@@ -558,8 +560,8 @@ class MultiRepositoryTests(unittest.TestCase):
         self.second.path = "/second"
         self.second.refresh.return_value = ([dict(pull(), title="Second",
             url="https://github.example.com/owner/second/pull/1")], [], ["squash"], [])
-        self.repo = depdeck.MultiRepository([self.first, self.second], "grouped")
-        self.app = depdeck.Dashboard(Mock(), self.repo, ImmediateExecutor())
+        self.repo = depdeck.github.MultiRepository([self.first, self.second], "grouped")
+        self.app = depdeck.dashboard.Dashboard(Mock(), self.repo, ImmediateExecutor())
         self.app.screen.getmaxyx.return_value = (24, 120)
         self.app.refresh()
         self.app.process_result()
@@ -588,7 +590,7 @@ class MultiRepositoryTests(unittest.TestCase):
         last_first_row = max(call.args[0] for call in self.app.screen.addnstr.call_args_list
                              if first_header < call.args[0] < second_header and call.args[1] < 59)
         self.assertEqual(second_header - last_first_row, 2)
-        self.assertNotEqual(depdeck.pr_key(self.app.opened[0]), depdeck.pr_key(self.app.opened[1]))
+        self.assertNotEqual(depdeck.dashboard.pr_key(self.app.opened[0]), depdeck.dashboard.pr_key(self.app.opened[1]))
 
     def test_merge_and_checkout_use_the_selected_repository(self):
         self.app.select(1)
@@ -635,7 +637,7 @@ class MultiRepositoryTests(unittest.TestCase):
         self.app.select_action(ord("x"))
         self.app.handle_prompt(ord("y"))
         self.app.process_result()
-        self.assertEqual([depdeck.pr_key(pr) for pr in self.app.opened], [(0, 1)])
+        self.assertEqual([depdeck.dashboard.pr_key(pr) for pr in self.app.opened], [(0, 1)])
         self.assertIn((0, 1), self.app.pending)
         self.assertNotIn((1, 1), self.app.pending)
         self.assertEqual(self.app.closed_prs, {(1, 1)})
@@ -643,7 +645,7 @@ class MultiRepositoryTests(unittest.TestCase):
         self.first.close.assert_not_called()
 
     def test_failed_repository_refresh_keeps_its_snapshot_and_reports_error(self):
-        self.second.refresh.side_effect = depdeck.GhError("No access")
+        self.second.refresh.side_effect = depdeck.commands.GhError("No access")
         opened, _, _, errors = self.repo.refresh()
         self.assertEqual([pr["title"] for pr in opened], ["First", "Second"])
         self.assertTrue(any("owner/second: No access" in error for error in errors))
@@ -688,7 +690,7 @@ class MultiRepositoryTests(unittest.TestCase):
             repo.name = f"owner/repo-{index + 1}"
             repo.path = f"/repo-{index + 1}"
             repositories.append(repo)
-        self.app.repo = depdeck.MultiRepository(repositories, "tabs")
+        self.app.repo = depdeck.github.MultiRepository(repositories, "tabs")
         self.app.active_repo = 11
         self.app.opened = [dict(pull(), _repo_index=11)]
         self.app.screen.getmaxyx.return_value = (24, 50)
@@ -696,8 +698,8 @@ class MultiRepositoryTests(unittest.TestCase):
         rendered = [call.args[2] for call in self.app.screen.addnstr.call_args_list]
         self.assertTrue(any("12:owner/repo-12" in text for text in rendered))
 
-    @patch("depdeck.curses.curs_set")
-    @patch("depdeck.color_styles")
+    @patch("curses.curs_set")
+    @patch("depdeck.dashboard.color_styles")
     def test_numbered_tabs_switch_repositories(self, colors, cursor):
         self.repo.view = "tabs"
         self.app.refresh = Mock()
@@ -719,20 +721,20 @@ class MultiRepositoryTests(unittest.TestCase):
 
 class RepositoryTests(unittest.TestCase):
     def setUp(self):
-        self.repo = depdeck.Repository("owner/repo", "github.com")
-        patcher = patch.object(depdeck.Repository, "api")
+        self.repo = depdeck.github.Repository("owner/repo", "github.com")
+        patcher = patch.object(depdeck.github.Repository, "api")
         self.api = patcher.start()
         self.addCleanup(patcher.stop)
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_graphql_dependabot_author_appears_in_open_prs(self, api):
         pr = pull(author="dependabot")
         api.return_value = [page([pr])]
         prs, _ = self.repo.pulls("OPEN")
         self.assertEqual([item["number"] for item in prs], [1])
-        self.assertIn("author { login __typename }", depdeck.QUERY)
+        self.assertIn("author { login __typename }", depdeck.github.QUERY)
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_open_prs_paginate_and_filter_dependabot(self, api):
         api.return_value = [
             page([pull(), pull(2, author="other"), pull(4, author_type="User")]),
@@ -744,9 +746,9 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn("--paginate", api.call_args.args)
         self.assertIn("--slurp", api.call_args.args)
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_configured_author_names_filter_bots_and_users(self, api):
-        repo = depdeck.Repository("owner/repo", "github.com", usernames=("Renovate[bot]", "Alice"))
+        repo = depdeck.github.Repository("owner/repo", "github.com", usernames=("Renovate[bot]", "Alice"))
         api.return_value = [page([
             pull(1, author="renovate"),
             pull(2, author="renovate[bot]"),
@@ -760,13 +762,13 @@ class RepositoryTests(unittest.TestCase):
         api.return_value = page([pull(7, author="renovate[bot]"), pull(8)])
         self.assertEqual([pr["number"] for pr in repo.pulls("MERGED")[0]], [7])
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_recent_merged_prs_are_bounded(self, api):
         api.return_value = page([pull()])
         self.repo.pulls("MERGED")
         self.assertNotIn("--paginate", api.call_args.args)
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_compare_branches_distinguishes_current_behind_and_stale(self, api):
         prs = [pull(1), pull(2), pull(3)]
         api.return_value = {"data": {"repository": {
@@ -780,14 +782,14 @@ class RepositoryTests(unittest.TestCase):
         query = next(arg for arg in api.call_args.args if arg.startswith("query="))
         self.assertIn('compare(headRef: "before")', query)
 
-    @patch("depdeck.api_json", side_effect=depdeck.GhError("No access"))
+    @patch("depdeck.commands.api_json", side_effect=depdeck.commands.GhError("No access"))
     def test_failed_comparison_is_reported_as_unknown(self, api):
         prs = [pull()]
         errors = self.repo.compare_branches(prs)
         self.assertIsNone(prs[0]["behind_by"])
         self.assertIn("No access", errors[0])
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_compare_branches_batches_all_prs(self, api):
         prs = [pull(number) for number in range(1, 42)]
         api.side_effect = [
@@ -801,7 +803,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(api.call_count, 2)
         self.assertTrue(all(pr["behind_by"] == 0 for pr in prs))
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_details_collect_failed_checks_from_all_pages(self, api):
         api.return_value = [
             detail_page(contexts=[
@@ -823,15 +825,15 @@ class RepositoryTests(unittest.TestCase):
         ])
         self.assertIn("--paginate", api.call_args.args)
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_details_without_checks_and_changed_head(self, api):
         api.return_value = [detail_page()]
         self.assertEqual(self.repo.details(pull())["failures"], [])
         api.return_value = [detail_page(sha="new")]
-        with self.assertRaisesRegex(depdeck.GhError, "head changed"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "head changed"):
             self.repo.details(pull())
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_details_convert_github_html_to_readable_text(self, api):
         body = (
             '<p>Bumps <a href="https://example.test/qs">qs</a>.</p>'
@@ -848,10 +850,10 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn("- [Fix] parse: handle A & B (#651 (https://example.test/651))", description)
         self.assertIn("  - Nested change", description)
         self.assertNotIn("<", description)
-        self.assertIn("bodyHTML", depdeck.DETAIL_QUERY)
+        self.assertIn("bodyHTML", depdeck.github.DETAIL_QUERY)
 
     def test_description_keeps_preformatted_code_and_decodes_entities(self):
-        text = depdeck.format_description(
+        text = depdeck.description.format_description(
             "<p>Example:</p><pre><code>  a &lt; b\n  x &amp;&amp; y\n</code></pre>"
             "<script>ignored</script><ol><li>first</li><li>second</li></ol>"
         )
@@ -859,7 +861,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn("1. first\n2. second", text)
         self.assertNotIn("ignored", text)
 
-    @patch("depdeck.api_json", return_value=review_page(decision="APPROVED"))
+    @patch("depdeck.commands.api_json", return_value=review_page(decision="APPROVED"))
     def test_update_and_merge_guard_the_expected_head(self, api):
         self.api.return_value = '{"merged": true}'
         self.repo.update(pull())
@@ -874,10 +876,10 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(self.repo.diff(pull()), diff)
         self.assertIn("Accept: application/vnd.github.v3.diff", self.api.call_args_list[0].args)
         self.api.side_effect = [diff, '{"head": {"sha": "changed"}, "base": {"sha": "base"}}']
-        with self.assertRaisesRegex(depdeck.GhError, "head changed"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "head changed"):
             self.repo.diff(pull())
         self.api.side_effect = [diff, '{"head": {"sha": "before"}, "base": {"sha": "new"}}']
-        with self.assertRaisesRegex(depdeck.GhError, "base changed"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "base changed"):
             self.repo.diff(pull())
 
     def test_live_action_validation_requires_open_pr_and_matching_head(self):
@@ -890,7 +892,7 @@ class RepositoryTests(unittest.TestCase):
         ):
             with self.subTest(response=response):
                 self.api.return_value = response
-                with self.assertRaisesRegex(depdeck.GhError, error):
+                with self.assertRaisesRegex(depdeck.commands.GhError, error):
                     self.repo.verify_open(pull())
 
     def test_close_changes_pr_state_without_merging(self):
@@ -906,7 +908,7 @@ class RepositoryTests(unittest.TestCase):
                          '{"state": "closed"}', 'not json'):
             with self.subTest(response=response):
                 self.api.return_value = response
-                with self.assertRaises(depdeck.GhError):
+                with self.assertRaises(depdeck.commands.GhError):
                     self.repo.close(pull())
 
     def test_pull_state_requires_a_recognized_github_state(self):
@@ -916,16 +918,16 @@ class RepositoryTests(unittest.TestCase):
         for response in ('{}', 'not json'):
             with self.subTest(response=response):
                 self.api.return_value = response
-                with self.assertRaises(depdeck.GhError):
+                with self.assertRaises(depdeck.commands.GhError):
                     self.repo.pull_state(pull())
 
-    @patch("depdeck.api_json", return_value=review_page(decision="APPROVED"))
+    @patch("depdeck.commands.api_json", return_value=review_page(decision="APPROVED"))
     def test_unsuccessful_merge_is_not_reported_as_success(self, api):
         self.api.return_value = '{"merged": false, "message": "Blocked"}'
-        with self.assertRaisesRegex(depdeck.GhError, "Blocked"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "Blocked"):
             self.repo.merge(pull(), "merge")
 
-    @patch("depdeck.api_json", return_value=review_page())
+    @patch("depdeck.commands.api_json", return_value=review_page())
     def test_merge_approves_selected_head_before_merging(self, api):
         self.api.side_effect = ['{"state": "APPROVED"}', '{"merged": true}']
         self.repo.merge(pull(), "squash")
@@ -936,7 +938,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn("/pulls/1/merge", merge.args[0])
         self.assertIn("sha=before", merge.args)
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_existing_approvals_do_not_create_another_review(self, api):
         for data in (review_page(decision="APPROVED"), review_page(viewer="APPROVED"),
                      review_page(reviews=["APPROVED"]),
@@ -949,34 +951,34 @@ class RepositoryTests(unittest.TestCase):
                 self.assertEqual(self.api.call_count, 1)
                 self.assertIn("/pulls/1/merge", self.api.call_args.args[0])
 
-    @patch("depdeck.api_json", return_value=review_page())
+    @patch("depdeck.commands.api_json", return_value=review_page())
     def test_approval_failure_prevents_merge(self, api):
-        self.api.side_effect = depdeck.GhError("Cannot approve")
-        with self.assertRaisesRegex(depdeck.GhError, "Cannot approve"):
+        self.api.side_effect = depdeck.commands.GhError("Cannot approve")
+        with self.assertRaisesRegex(depdeck.commands.GhError, "Cannot approve"):
             self.repo.merge(pull(), "merge")
         self.assertEqual(self.api.call_count, 1)
         self.assertIn("/reviews", self.api.call_args.args[0])
 
-    @patch("depdeck.api_json", return_value=review_page())
+    @patch("depdeck.commands.api_json", return_value=review_page())
     def test_unconfirmed_approval_prevents_merge(self, api):
         self.api.return_value = '{"state": "PENDING"}'
-        with self.assertRaisesRegex(depdeck.GhError, "did not confirm the approval"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "did not confirm the approval"):
             self.repo.merge(pull(), "merge")
         self.assertEqual(self.api.call_count, 1)
 
-    @patch("depdeck.api_json", side_effect=depdeck.GhError("Review lookup failed"))
+    @patch("depdeck.commands.api_json", side_effect=depdeck.commands.GhError("Review lookup failed"))
     def test_review_lookup_failure_prevents_approval_and_merge(self, api):
-        with self.assertRaisesRegex(depdeck.GhError, "Review lookup failed"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "Review lookup failed"):
             self.repo.merge(pull(), "merge")
         self.api.assert_not_called()
 
-    @patch("depdeck.api_json", return_value=review_page())
+    @patch("depdeck.commands.api_json", return_value=review_page())
     def test_merge_failure_reports_successful_approval(self, api):
-        self.api.side_effect = ['{"state": "APPROVED"}', depdeck.GhError("Checks pending")]
-        with self.assertRaisesRegex(depdeck.GhError, "PR was approved, but merge failed: Checks pending"):
+        self.api.side_effect = ['{"state": "APPROVED"}', depdeck.commands.GhError("Checks pending")]
+        with self.assertRaisesRegex(depdeck.commands.GhError, "PR was approved, but merge failed: Checks pending"):
             self.repo.merge(pull(), "merge")
 
-    @patch("depdeck.api_json")
+    @patch("depdeck.commands.api_json")
     def test_changed_head_or_unknown_review_state_prevents_merge(self, api):
         stale = review_page(sha="changed")
         unknown = review_page()
@@ -985,7 +987,7 @@ class RepositoryTests(unittest.TestCase):
             with self.subTest(data=data):
                 api.return_value = data
                 self.api.reset_mock()
-                with self.assertRaises(depdeck.GhError):
+                with self.assertRaises(depdeck.commands.GhError):
                     self.repo.merge(pull(), "merge")
                 self.api.assert_not_called()
 
@@ -996,13 +998,13 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(self.api.call_args.args[-2:], ("--method", "DELETE"))
         self.api.reset_mock()
         self.api.return_value = json.dumps({"object": {"sha": "new"}})
-        with self.assertRaisesRegex(depdeck.GhError, "changed"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "changed"):
             self.repo.delete_branch(pull())
         self.assertEqual(self.api.call_count, 1)
         foreign = pull()
         foreign["headRepository"] = {"nameWithOwner": "someone/fork"}
         self.api.reset_mock()
-        with self.assertRaisesRegex(depdeck.GhError, "not this repository"):
+        with self.assertRaisesRegex(depdeck.commands.GhError, "not this repository"):
             self.repo.delete_branch(foreign)
         self.api.assert_not_called()
 
@@ -1020,13 +1022,13 @@ class DashboardTests(unittest.TestCase):
         self.repo.host = "github.com"
         self.repo.name = "owner/repo"
         self.repo.refresh.return_value = ([pull()], [], ["merge", "squash"], [])
-        self.app = depdeck.Dashboard(Mock(), self.repo, ImmediateExecutor())
+        self.app = depdeck.dashboard.Dashboard(Mock(), self.repo, ImmediateExecutor())
         self.app.refresh()
         self.app.process_result()
 
-    @patch("depdeck.time.monotonic", return_value=100)
+    @patch("time.monotonic", return_value=100)
     def test_idle_refreshes_back_off_to_cap_and_activity_restores_interval(self, clock):
-        app = depdeck.Dashboard(Mock(), self.repo, ImmediateExecutor())
+        app = depdeck.dashboard.Dashboard(Mock(), self.repo, ImmediateExecutor())
         app.refresh()
         app.process_result()
         self.assertEqual(app.poll_interval, 30)
@@ -1043,16 +1045,16 @@ class DashboardTests(unittest.TestCase):
         app.process_result()
         self.assertEqual(app.poll_interval, 60)
 
-    @patch("depdeck.time.monotonic", return_value=100)
+    @patch("time.monotonic", return_value=100)
     def test_failed_refresh_still_schedules_a_backed_off_retry(self, clock):
-        self.repo.refresh.side_effect = depdeck.GhError("Network unavailable")
+        self.repo.refresh.side_effect = depdeck.commands.GhError("Network unavailable")
         self.app.refresh()
         self.app.process_result()
         self.assertIn("Network unavailable", self.app.message)
         self.assertEqual(self.app.poll_interval, 60)
         self.assertEqual(self.app.refresh_label(), "Refresh 1:00")
 
-    @patch("depdeck.time.monotonic", return_value=110.1)
+    @patch("time.monotonic", return_value=110.1)
     def test_countdown_shows_in_dashboard_and_checkout_prompt(self, clock):
         self.app.last_refresh = 100
         self.app.screen.getmaxyx.return_value = (24, 20)
@@ -1070,8 +1072,8 @@ class DashboardTests(unittest.TestCase):
         self.app.busy = self.app.refreshing = True
         self.assertEqual(self.app.refresh_label(), "Refreshing...")
 
-    @patch("depdeck.time.time", return_value=160)
-    @patch("depdeck.time.monotonic", return_value=110)
+    @patch("time.time", return_value=160)
+    @patch("time.monotonic", return_value=110)
     def test_header_puts_countdown_after_freshness_even_with_long_repository(self, clock, wall):
         self.app.last_refresh = 100
         self.app.snapshot_times[0] = 100
@@ -1101,9 +1103,9 @@ class DashboardTests(unittest.TestCase):
                          if call.args[0] == 0)
         self.assertIn("working...", header)
 
-    @patch("depdeck.curses.curs_set")
-    @patch("depdeck.color_styles")
-    @patch("depdeck.time.monotonic")
+    @patch("curses.curs_set")
+    @patch("depdeck.dashboard.color_styles")
+    @patch("time.monotonic")
     def test_polling_backs_off_and_keyboard_activity_reschedules(self, clock, colors, cursor):
         now = [100]
         clock.side_effect = lambda: now[0]
@@ -1111,12 +1113,12 @@ class DashboardTests(unittest.TestCase):
         self.repo.refresh.side_effect = lambda: (
             times.append(now[0]) or ([pull()], [], ["merge"], [])
         )
-        app = depdeck.Dashboard(Mock(), self.repo, ImmediateExecutor())
+        app = depdeck.dashboard.Dashboard(Mock(), self.repo, ImmediateExecutor())
         app.screen.getmaxyx.return_value = (24, 120)
         app.update_details = Mock()
         app.update_diff = Mock()
         app.draw = Mock()
-        events = iter([(130, -1), (130, -1), (135, depdeck.curses.KEY_RESIZE),
+        events = iter([(130, -1), (130, -1), (135, curses.KEY_RESIZE),
                        (189, -1), (190, -1), (190, -1), (195, ord("j")),
                        (221, -1), (221, -1), (222, ord("q"))])
 
@@ -1137,14 +1139,14 @@ class DashboardTests(unittest.TestCase):
         title = next(call for call in calls if "#1  Bump a package" in call.args[2])
         ci = next(call for call in calls if call.args[2] == "NONE")
         for call in (marker, title, ci):
-            self.assertTrue(call.args[4] & depdeck.curses.A_DIM)
-        self.assertTrue(title.args[4] & depdeck.curses.A_REVERSE)
+            self.assertTrue(call.args[4] & curses.A_DIM)
+        self.assertTrue(title.args[4] & curses.A_REVERSE)
         self.app.select_action(ord("i"))
         self.assertFalse(self.app.ignored.keys)
         self.assertIn("Unignored", self.app.message)
 
     def test_ignore_write_failure_is_visible_and_does_not_change_state(self):
-        self.app.ignored.toggle = Mock(side_effect=depdeck.GhError("permission denied"))
+        self.app.ignored.toggle = Mock(side_effect=depdeck.commands.GhError("permission denied"))
         self.app.select_action(ord("i"))
         self.assertIn("Error: permission denied", self.app.message)
         self.assertFalse(self.app.ignored.keys)
@@ -1239,7 +1241,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Closed #2 without merging", self.app.message)
 
     def test_close_failure_is_displayed_without_refresh(self):
-        self.repo.close.side_effect = depdeck.GhError("Permission denied")
+        self.repo.close.side_effect = depdeck.commands.GhError("Permission denied")
         self.app.select_action(ord("x"))
         self.app.handle_prompt(ord("y"))
         self.app.process_result()
@@ -1323,7 +1325,7 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn(1, self.app.closed_prs)
 
     def test_refresh_failure_does_not_restore_confirmed_closed_pr(self):
-        self.repo.refresh.side_effect = depdeck.GhError("Refresh failed")
+        self.repo.refresh.side_effect = depdeck.commands.GhError("Refresh failed")
         self.app.select_action(ord("x"))
         self.app.handle_prompt(ord("y"))
         self.app.process_result()
@@ -1332,7 +1334,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Refresh failed", self.app.message)
 
     def test_stale_pr_state_lookup_failure_is_reported(self):
-        self.repo.pull_state.side_effect = depdeck.GhError("State lookup failed")
+        self.repo.pull_state.side_effect = depdeck.commands.GhError("State lookup failed")
         self.app.select_action(ord("x"))
         self.app.handle_prompt(ord("y"))
         self.app.process_result()
@@ -1341,7 +1343,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("State lookup failed", self.app.message)
 
     def test_github_errors_are_displayed(self):
-        self.repo.update.side_effect = depdeck.GhError("Conflict")
+        self.repo.update.side_effect = depdeck.commands.GhError("Conflict")
         self.app.select_action(ord("u"))
         self.app.handle_prompt(ord("y"))
         self.app.process_result()
@@ -1391,7 +1393,7 @@ class DashboardTests(unittest.TestCase):
         self.app.draw()
         headers = [(call.args[2], call.args[4]) for call in screen.addnstr.call_args_list
                    if call.args[0] == 2]
-        self.assertIn((" PR LIST [ACTIVE] ", self.app.styles["accent"] | depdeck.curses.A_REVERSE),
+        self.assertIn((" PR LIST [ACTIVE] ", self.app.styles["accent"] | curses.A_REVERSE),
                       headers)
         self.assertIn((" DETAILS ", self.app.styles["muted"]), headers)
         screen.reset_mock()
@@ -1399,7 +1401,7 @@ class DashboardTests(unittest.TestCase):
         self.app.draw()
         headers = [(call.args[2], call.args[4]) for call in screen.addnstr.call_args_list
                    if call.args[0] == 2]
-        self.assertIn((" DETAILS [ACTIVE] ", self.app.styles["accent"] | depdeck.curses.A_REVERSE),
+        self.assertIn((" DETAILS [ACTIVE] ", self.app.styles["accent"] | curses.A_REVERSE),
                       headers)
         self.assertIn((" PR LIST ", self.app.styles["muted"]), headers)
         screen.reset_mock()
@@ -1411,11 +1413,11 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn(" PR LIST ", headers)
 
     @patch.dict("os.environ", {"NO_COLOR": "1"})
-    @patch("depdeck.curses.has_colors")
+    @patch("curses.has_colors")
     def test_no_color_skips_terminal_color_setup(self, has_colors):
-        styles = depdeck.color_styles()
+        styles = depdeck.terminal.color_styles()
         has_colors.assert_not_called()
-        self.assertEqual(styles["good"], depdeck.curses.A_BOLD)
+        self.assertEqual(styles["good"], curses.A_BOLD)
 
     def test_details_show_failures_and_description(self):
         self.app.screen.getmaxyx.return_value = (24, 120)
@@ -1456,9 +1458,9 @@ class DashboardTests(unittest.TestCase):
 
     def test_description_wrap_preserves_wide_characters(self):
         text = "\u6f22" * 17
-        lines = depdeck.wrap_cells(text, 10)
+        lines = depdeck.terminal.wrap_cells(text, 10)
         self.assertEqual("".join(lines), text)
-        self.assertTrue(all(sum(depdeck.cell_width(char) for char in line) <= 10
+        self.assertTrue(all(sum(depdeck.terminal.cell_width(char) for char in line) <= 10
                             for line in lines))
 
     def test_jump_to_changes_and_keep_scroll_during_refresh(self):
@@ -1506,8 +1508,8 @@ class DashboardTests(unittest.TestCase):
         self.app.update_diff()
         self.assertEqual(self.app.diff_data, "selected PR changes")
 
-    @patch("depdeck.curses.curs_set")
-    @patch("depdeck.color_styles")
+    @patch("curses.curs_set")
+    @patch("depdeck.dashboard.color_styles")
     def test_navigation_remains_responsive_while_refresh_is_pending(self, colors, cursor):
         self.app.opened.append(pull(2))
         self.app.screen.getmaxyx.return_value = (24, 120)
@@ -1517,7 +1519,7 @@ class DashboardTests(unittest.TestCase):
         self.app.draw = Mock()
         self.app.busy = True
         self.app.future = concurrent.futures.Future()
-        keys = iter([depdeck.curses.KEY_DOWN, ord("i"), ord("\t"), depdeck.curses.KEY_DOWN,
+        keys = iter([curses.KEY_DOWN, ord("i"), ord("\t"), curses.KEY_DOWN,
                      ord("x"), ord("q")])
 
         def getch():
@@ -1536,8 +1538,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Wait for the current GitHub request", self.app.message)
         self.repo.close.assert_not_called()
 
-    @patch("depdeck.curses.curs_set")
-    @patch("depdeck.color_styles")
+    @patch("curses.curs_set")
+    @patch("depdeck.dashboard.color_styles")
     def test_details_focus_uses_arrow_keys_for_scrolling(self, colors, cursor):
         self.app.opened.append(pull(2))
         self.app.selected = 1
@@ -1547,8 +1549,8 @@ class DashboardTests(unittest.TestCase):
         self.app.update_details = Mock()
         self.app.update_diff = Mock()
         self.app.draw = Mock()
-        keys = iter([ord(" "), ord("\t"), depdeck.curses.KEY_DOWN, depdeck.curses.KEY_DOWN,
-                     ord("\t"), depdeck.curses.KEY_UP, ord("q")])
+        keys = iter([ord(" "), ord("\t"), curses.KEY_DOWN, curses.KEY_DOWN,
+                     ord("\t"), curses.KEY_UP, ord("q")])
         states = []
 
         def getch():
@@ -1561,8 +1563,8 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(states[4], (1, 2, True))
         self.assertEqual(states[6], (0, 0, False))
 
-    @patch("depdeck.curses.curs_set")
-    @patch("depdeck.color_styles")
+    @patch("curses.curs_set")
+    @patch("depdeck.dashboard.color_styles")
     def test_resize_keeps_focused_panel_visible(self, colors, cursor):
         self.app.screen.getmaxyx.side_effect = [(24, 120), (24, 60)]
         self.app.refresh = Mock()
@@ -1570,13 +1572,13 @@ class DashboardTests(unittest.TestCase):
         self.app.update_details = Mock()
         self.app.update_diff = Mock()
         self.app.draw = Mock()
-        self.app.screen.getch.side_effect = [ord("\t"), depdeck.curses.KEY_RESIZE, ord("q")]
+        self.app.screen.getch.side_effect = [ord("\t"), curses.KEY_RESIZE, ord("q")]
         self.app.run()
         self.assertTrue(self.app.details_focus)
         self.assertTrue(self.app.show_details)
 
-    @patch("depdeck.curses.curs_set")
-    @patch("depdeck.color_styles")
+    @patch("curses.curs_set")
+    @patch("depdeck.dashboard.color_styles")
     def test_tab_switches_visible_panel_on_narrow_terminal(self, colors, cursor):
         self.app.screen.getmaxyx.return_value = (24, 60)
         self.app.refresh = Mock()
@@ -1611,13 +1613,13 @@ class DashboardTests(unittest.TestCase):
         self.app.update_details()
         self.assertEqual(self.app.details_data["body"], "selected PR")
 
-    @patch("depdeck.curses.getmouse")
-    @patch("depdeck.curses.mousemask")
-    @patch("depdeck.curses.curs_set")
-    @patch("depdeck.color_styles")
+    @patch("curses.getmouse")
+    @patch("curses.mousemask")
+    @patch("curses.curs_set")
+    @patch("depdeck.dashboard.color_styles")
     def test_mouse_events_do_not_change_selection(self, colors, cursor, mousemask, getmouse):
         self.app.opened.append(pull(2))
-        self.app.screen.getch.side_effect = [depdeck.curses.KEY_MOUSE, ord("q")]
+        self.app.screen.getch.side_effect = [curses.KEY_MOUSE, ord("q")]
         self.app.refresh = Mock()
         self.app.process_result = Mock()
         self.app.update_details = Mock()

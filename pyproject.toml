@@ -22,7 +22,7 @@ classifiers = [
 ]
 
 [project.scripts]
-depdeck = "depdeck:main"
+depdeck = "depdeck.cli:main"
 
 [tool.setuptools]
-py-modules = ["depdeck"]
+packages = ["depdeck"]

@@ -28,7 +28,6 @@ so it works with whichever account and host `gh` is signed in to.
 - Python 3.9 or newer
 - A macOS or Linux terminal (DepDeck uses `curses`)
 - The [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`
-- [PyYAML](https://pypi.org/project/PyYAML/), only if you use a config file
 
 ## Installation
 
@@ -38,12 +37,11 @@ Install it as a command with [pipx](https://pipx.pypa.io/):
 pipx install git+https://github.com/<you>/depdeck.git
 ```
 
-Or run the script straight from a clone:
+Or install it from a clone:
 
 ```sh
 git clone https://github.com/<you>/depdeck.git
-python3 -m pip install -r depdeck/requirements.txt   # only needed for config files
-python3 depdeck/depdeck.py
+pipx install ./depdeck
 ```
 
 ## Usage
@@ -169,15 +167,28 @@ DepDeck is closed.
 
 ## Development
 
-The whole app is the single module [`depdeck.py`](depdeck.py). The tests use
-`unittest` and fake the `gh` CLI, so they need no network or GitHub account.
-They do need Git and PyYAML.
+| Module | Contents |
+| --- | --- |
+| [`cli.py`](depdeck/cli.py) | The `depdeck` command: arguments and startup |
+| [`dashboard.py`](depdeck/dashboard.py) | The interactive dashboard: state, keys, prompts and layout |
+| [`terminal.py`](depdeck/terminal.py) | Colors, text width and drawing helpers |
+| [`github.py`](depdeck/github.py) | Reading and changing pull requests |
+| [`description.py`](depdeck/description.py) | PR description HTML to plain text |
+| [`config.py`](depdeck/config.py) | The YAML config, and finding the repository behind a folder |
+| [`storage.py`](depdeck/storage.py) | The cache and the ignore list |
+| [`commands.py`](depdeck/commands.py) | Running `gh` and `git` |
+
+The tests use `unittest` and fake the `gh` CLI, so they need no network or
+GitHub account. They do need Git and PyYAML.
 
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m unittest discover -s tests
 ```
+
+From the root of the clone, `.venv/bin/python -m depdeck` runs DepDeck without
+installing it.
 
 ## License
 
