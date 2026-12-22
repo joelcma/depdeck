@@ -1,0 +1,18 @@
+# Example DepDeck configuration. Copy it to .depdeck.yml in the folder you run
+# DepDeck from, or pass it with --config.
+
+# Local clones to watch. Relative paths are resolved against this file's folder.
+repositories:
+  - ./frontend
+  - ../backend
+
+# grouped (default): one list with a header per repository.
+# tabs: one repository at a time; switch with 1-9 or , and .
+view: grouped
+
+# PR authors to show, case-insensitive. Bots match with or without "[bot]".
+# Omit to show Dependabot PRs only.
+usernames: [dependabot, "renovate[bot]"]
+
+# merge, squash or rebase. Omit to pick a method each time you merge.
+merge_method: squash

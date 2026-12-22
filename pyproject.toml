@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "depdeck"
+version = "0.1.0"
+description = "A terminal dashboard for reviewing, updating and merging Dependabot and other bot pull requests."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["PyYAML>=6.0,<7"]
+keywords = ["dependabot", "renovate", "github", "pull-requests", "curses", "tui"]
+classifiers = [
+    "Environment :: Console :: Curses",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Version Control :: Git",
+]
+
+[project.scripts]
+depdeck = "depdeck:main"
+
+[tool.setuptools]
+py-modules = ["depdeck"]
